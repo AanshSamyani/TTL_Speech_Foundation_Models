@@ -1,0 +1,48 @@
+# Shared defaults for all TTL-ASR experiments
+# Override per-model/per-mode in specific configs
+
+# Model
+model_name: "openai/whisper-large-v3-turbo"
+model_type: "whisper"
+dtype: "bfloat16"
+
+# LoRA
+lora_rank: 8
+lora_alpha: 16
+lora_target: "decoder"
+lora_dropout: 0.0
+
+# TTL
+mode: "offline"
+threshold: 3.0
+lam: 0.1
+lr: 5.0e-5
+optimizer: "adam"
+scheduler: "cosine"
+warmup_ratio: 0.1
+num_epochs: 1
+batch_size: 8
+grad_accum_steps: 1
+max_grad_norm: 1.0
+
+# Loss
+loss_type: "perplexity"
+
+# Data
+dataset: "librispeech_test_other"
+noise_type: "none"
+noise_snr: 10.0
+max_samples: -1
+language: "en"
+
+# Generation
+max_new_tokens: 256
+num_beams: 1
+
+# Logging
+use_wandb: false
+wandb_project: "ttl-asr"
+wandb_run_name: ""
+output_dir: "outputs"
+log_interval: 10
+seed: 42

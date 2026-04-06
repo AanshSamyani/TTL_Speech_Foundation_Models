@@ -1,0 +1,41 @@
+# Qwen3-ASR-0.6B + Offline TTL
+# 938M params: AuT encoder (18 layers) + Qwen3-0.6B decoder (28 layers)
+
+model_name: "Qwen/Qwen3-ASR-0.6B"
+model_type: "qwen3_asr"
+dtype: "bfloat16"
+
+# LoRA on the LLM decoder (28 layers)
+lora_rank: 8
+lora_alpha: 16
+lora_target: "decoder"
+lora_dropout: 0.0
+
+mode: "offline"
+threshold: 3.0
+lam: 0.1
+lr: 5.0e-5
+optimizer: "adam"
+scheduler: "cosine"
+warmup_ratio: 0.1
+num_epochs: 1
+batch_size: 4           # smaller batch for larger decoder
+grad_accum_steps: 2
+max_grad_norm: 1.0
+
+loss_type: "perplexity"
+
+dataset: "librispeech_test_other"
+noise_type: "none"
+noise_snr: 10.0
+max_samples: -1
+language: "en"
+
+max_new_tokens: 256
+num_beams: 1
+
+use_wandb: false
+wandb_project: "ttl-asr"
+output_dir: "outputs"
+log_interval: 10
+seed: 42
