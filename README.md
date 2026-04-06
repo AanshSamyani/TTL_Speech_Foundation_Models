@@ -40,89 +40,135 @@ python scripts/run_offline_ttl.py --config configs/whisper_offline.yaml --gpu 2 
 
 ## Experiments
 
-### Phase 1: Minimal Viable Results
+### Phase 1: Method Comparison (Baseline vs Tent vs SUTA vs SGEM vs TTL)
 
-These experiments establish baselines and test whether TTL helps on domain-shifted ASR.
+The core experiment: compare our TTL method against established TTA baselines on the same domain-shift scenario. This directly parallels the TLM paper's Table 1 which shows Tent/EATA/COME degrade LLMs while TLM improves them.
 
-#### Exp 1.1 — Whisper baseline on LibriSpeech test-other (clean)
+**Methods compared:**
+| Method | What it adapts | Loss function | Steps | Reference |
+|--------|---------------|---------------|-------|-----------|
+| Baseline | Nothing | — | 0 | — |
+| Tent | LayerNorm params | Shannon entropy | 1/batch | Wang et al., ICLR 2021 |
+| SUTA | LayerNorm params | Entropy + diversity (T=2.5) | 10/utterance | Lin et al., INTERSPEECH 2022 |
+| SGEM | LayerNorm params | Renyi entropy + negative sampling (T=2.5) | 10/utterance | Kim et al., INTERSPEECH 2023 |
+| **TTL (ours)** | **LoRA adapters** | **Perplexity on pseudo-labels + sample selection** | **1 epoch** | Adapted from TLM, ICML 2025 |
 
-**What**: Evaluate Whisper large-v3-turbo with no adaptation. Establishes the clean baseline WER (~3%).
+#### Exp 1.1 — Full comparison on noisy LibriSpeech (KEY RESULT)
 
-```bash
-python scripts/evaluate_baseline.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0
-```
-
-#### Exp 1.2 — Whisper + Offline TTL on LibriSpeech test-other (clean)
-
-**What**: Apply offline TTL to clean test-other. Tests whether TTL helps even without domain shift. Expect marginal improvement or neutral — the interesting results come from noisy conditions.
-
-```bash
-python scripts/run_offline_ttl.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0
-```
-
-#### Exp 1.3 — Whisper baseline on noisy LibriSpeech
-
-**What**: Evaluate Whisper on test-clean corrupted with Gaussian noise at SNR 5, 10, 15 dB. This creates domain shift (model trained on clean, tested on noisy). WER should degrade significantly at low SNR.
+**What**: Run all 5 methods on LibriSpeech test-clean corrupted with Gaussian noise. This is the primary result table for the paper. The `run_comparison.py` script reloads the model fresh for each method to avoid cross-contamination.
 
 ```bash
-# SNR 5 dB (heavy noise)
-python scripts/evaluate_baseline.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0 \
-    --dataset librispeech_test_clean \
-    --noise_type gaussian --noise_snr 5
-
-# SNR 10 dB (moderate noise)
-python scripts/evaluate_baseline.py \
+# SNR 10 dB (moderate noise) — start here
+python scripts/run_comparison.py \
     --config configs/whisper_offline.yaml \
     --gpu 0 \
     --dataset librispeech_test_clean \
     --noise_type gaussian --noise_snr 10
+
+# SNR 5 dB (heavy noise)
+python scripts/run_comparison.py \
+    --config configs/whisper_offline.yaml \
+    --gpu 0 \
+    --dataset librispeech_test_clean \
+    --noise_type gaussian --noise_snr 5
 
 # SNR 15 dB (light noise)
-python scripts/evaluate_baseline.py \
+python scripts/run_comparison.py \
     --config configs/whisper_offline.yaml \
     --gpu 0 \
     --dataset librispeech_test_clean \
     --noise_type gaussian --noise_snr 15
-```
 
-#### Exp 1.4 — Whisper + Offline TTL on noisy LibriSpeech (KEY RESULT)
-
-**What**: Apply TTL to noisy test data. This is the primary experiment — if TTL works, WER should improve over the noisy baseline (Exp 1.3). The model adapts its LoRA parameters using only the noisy audio (no clean references needed).
-
-```bash
-# SNR 5 dB
-python scripts/run_offline_ttl.py \
+# SNR 20 dB (very light noise)
+python scripts/run_comparison.py \
     --config configs/whisper_offline.yaml \
     --gpu 0 \
     --dataset librispeech_test_clean \
-    --noise_type gaussian --noise_snr 5
+    --noise_type gaussian --noise_snr 20
+```
 
-# SNR 10 dB
-python scripts/run_offline_ttl.py \
+#### Exp 1.2 — Quick sanity check (50 samples)
+
+**What**: Fast dry run to verify all methods work end-to-end before committing to full dataset runs.
+
+```bash
+python scripts/run_comparison.py \
     --config configs/whisper_offline.yaml \
+    --gpu 0 \
+    --dataset librispeech_test_clean \
+    --noise_type gaussian --noise_snr 10 \
+    --max_samples 50
+```
+
+#### Exp 1.3 — Comparison on clean LibriSpeech test-other
+
+**What**: Check whether methods help/hurt on clean data (no domain shift). Expect TTL to be neutral-to-slightly-positive, and entropy-based methods to potentially degrade (as TLM showed for LLMs).
+
+```bash
+python scripts/run_comparison.py \
+    --config configs/whisper_offline.yaml \
+    --gpu 0 \
+    --dataset librispeech_test_other
+```
+
+#### Exp 1.4 — Comparison on natural domain shifts
+
+**What**: Test all methods on real domain shifts (not synthetic noise). TED-LIUM has lecture-style speech; Common Voice has diverse accents and recording conditions.
+
+```bash
+# TED-LIUM 3 (lecture style)
+python scripts/run_comparison.py \
+    --config configs/whisper_offline.yaml \
+    --gpu 0 \
+    --dataset tedlium
+
+# Common Voice English (accented speech, subset for speed)
+python scripts/run_comparison.py \
+    --config configs/whisper_offline.yaml \
+    --gpu 0 \
+    --dataset common_voice_en \
+    --max_samples 2000
+```
+
+#### Exp 1.5 — Comparison on Qwen3-ASR (cross-architecture)
+
+**What**: Validate that TTL's advantage over baselines generalizes to a different ASR architecture (encoder-projector-LLM vs encoder-decoder).
+
+```bash
+python scripts/run_comparison.py \
+    --config configs/qwen3asr_offline.yaml \
     --gpu 0 \
     --dataset librispeech_test_clean \
     --noise_type gaussian --noise_snr 10
+```
 
-# SNR 15 dB
-python scripts/run_offline_ttl.py \
+#### Exp 1.6 — Run specific methods only
+
+**What**: Re-run individual methods if needed (e.g., after tuning hyperparams).
+
+```bash
+# Only baseline and TTL
+python scripts/run_comparison.py \
     --config configs/whisper_offline.yaml \
     --gpu 0 \
+    --methods baseline,ttl \
     --dataset librispeech_test_clean \
-    --noise_type gaussian --noise_snr 15
+    --noise_type gaussian --noise_snr 10
+
+# Only TTA baselines
+python scripts/run_comparison.py \
+    --config configs/whisper_offline.yaml \
+    --gpu 0 \
+    --methods tent,suta,sgem \
+    --dataset librispeech_test_clean \
+    --noise_type gaussian --noise_snr 10
 ```
 
 ---
 
 ### Phase 2: Ablations
 
-All ablations use Whisper turbo on noisy LibriSpeech (SNR 10 dB) with offline TTL.
+All ablations use Whisper turbo on noisy LibriSpeech (SNR 10 dB) with offline TTL. These isolate the contribution of each design choice in our TTL method.
 
 #### Exp 2.1 — Threshold calibration
 
@@ -154,9 +200,9 @@ for TARGET in decoder encoder both cross_attn; do
 done
 ```
 
-#### Exp 2.3 — Loss function comparison
+#### Exp 2.3 — Loss function comparison (within TTL framework)
 
-**What**: Compare TTL loss functions. "perplexity" = TLM-style decoder CE on pseudo-labels (our main contribution). "entropy" = SUTA-style entropy minimization (existing ASR TTA baseline). "consistency" = KL between original and augmented audio predictions.
+**What**: Compare loss functions all using LoRA + sample selection. "perplexity" = TLM-style decoder CE on pseudo-labels (our main contribution). "entropy" = entropy minimization via LoRA. "consistency" = augmentation consistency. "combined" = perplexity + entropy.
 
 ```bash
 for LOSS in perplexity entropy consistency combined; do
@@ -201,67 +247,9 @@ done
 
 ---
 
-### Phase 3: Cross-model and Domain Shift
+### Phase 3: Extended Experiments
 
-#### Exp 3.1 — Qwen3-ASR-0.6B + Offline TTL on noisy LibriSpeech
-
-**What**: Validate that TTL generalizes beyond Whisper to a different architecture (encoder-projector-LLM). Uses the same noisy LibriSpeech setup.
-
-```bash
-# Baseline
-python scripts/evaluate_baseline.py \
-    --config configs/qwen3asr_offline.yaml \
-    --gpu 0 \
-    --dataset librispeech_test_clean \
-    --noise_type gaussian --noise_snr 10
-
-# TTL
-python scripts/run_offline_ttl.py \
-    --config configs/qwen3asr_offline.yaml \
-    --gpu 0 \
-    --dataset librispeech_test_clean \
-    --noise_type gaussian --noise_snr 10
-```
-
-#### Exp 3.2 — Domain shift: LibriSpeech -> TED-LIUM 3
-
-**What**: Test TTL on lecture-style speech (different speaking style, vocabulary, acoustic conditions vs LibriSpeech read speech). No artificial noise — the domain shift is natural.
-
-```bash
-# Baseline
-python scripts/evaluate_baseline.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0 \
-    --dataset tedlium
-
-# TTL
-python scripts/run_offline_ttl.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0 \
-    --dataset tedlium
-```
-
-#### Exp 3.3 — Domain shift: Common Voice English (accented speech)
-
-**What**: Test TTL on accented/diverse speakers from Common Voice. Different recording conditions and speaker demographics vs LibriSpeech.
-
-```bash
-# Baseline
-python scripts/evaluate_baseline.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0 \
-    --dataset common_voice_en \
-    --max_samples 2000
-
-# TTL
-python scripts/run_offline_ttl.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0 \
-    --dataset common_voice_en \
-    --max_samples 2000
-```
-
-#### Exp 3.4 — Cross-gradient inner product verification
+#### Exp 3.1 — Cross-gradient inner product verification
 
 **What**: Verify the TLM theoretical assumption for ASR: that <grad_pseudo, grad_true> >= 0 for most samples. The TLM paper reports 98.75% for LLMs. This validates whether decoder perplexity minimization on pseudo-labels also improves performance on ground-truth transcriptions.
 
@@ -279,7 +267,7 @@ python scripts/compute_cross_gradient.py \
     --max_samples 200
 ```
 
-#### Exp 3.5 — Online TTL with different streaming batch sizes
+#### Exp 3.2 — Online TTL with different streaming batch sizes
 
 **What**: Test online (streaming) TTL where data arrives in batches. The model predicts first, then trains. Compares batch sizes to see how adaptation accumulates.
 
@@ -294,35 +282,24 @@ for BS in 4 8 16 32; do
 done
 ```
 
----
-
-### Phase 4: Extended Experiments (if time permits)
-
-#### Exp 4.1 — Qwen3-ASR-1.7B
+#### Exp 3.3 — Qwen3-ASR-1.7B
 
 ```bash
-python scripts/run_offline_ttl.py \
+python scripts/run_comparison.py \
     --config configs/qwen3asr_offline.yaml \
     --gpu 0 \
     --dataset librispeech_test_clean \
-    --noise_type gaussian --noise_snr 10 \
-    --model_name Qwen/Qwen3-ASR-1.7B
+    --noise_type gaussian --noise_snr 10
 ```
 
-#### Exp 4.2 — Multilingual TTL (FLEURS German)
+#### Exp 3.4 — Multilingual TTL (FLEURS German)
 
 ```bash
-python scripts/evaluate_baseline.py \
+python scripts/run_comparison.py \
     --config configs/whisper_offline.yaml \
     --gpu 0 \
     --dataset fleurs_de \
-    --language de
-
-python scripts/run_offline_ttl.py \
-    --config configs/whisper_offline.yaml \
-    --gpu 0 \
-    --dataset fleurs_de \
-    --language de
+    --methods baseline,ttl
 ```
 
 ---
@@ -342,12 +319,19 @@ This prints comparison tables of baseline vs TTL WER across all experiments.
 ```
 TLM_ASR_2/
 ├── configs/               # YAML experiment configs
-├── scripts/               # Entry point scripts (evaluate, run TTL, analyze)
+├── scripts/
+│   ├── run_comparison.py  # Run all methods side-by-side (main entry point)
+│   ├── run_offline_ttl.py # Run offline TTL only
+│   ├── run_online_ttl.py  # Run online TTL only
+│   ├── evaluate_baseline.py
+│   ├── compute_cross_gradient.py
+│   └── analyze_results.py
 ├── src/ttl_asr/
 │   ├── models/            # ASR model wrappers (Whisper, Qwen3-ASR)
 │   ├── lora/              # LoRA injection and management via PEFT
 │   ├── losses/            # Loss functions (perplexity, entropy, consistency)
 │   ├── ttl/               # TTL engines (offline, online) + sample selector
+│   ├── baselines/         # TTA baselines (Tent, SUTA, SGEM)
 │   ├── data/              # Dataset loading + noise injection
 │   ├── evaluation/        # WER/CER metrics
 │   ├── config/            # Config schema
